@@ -25,6 +25,9 @@
     ],
     "fabric-datagen": [
       "io.wispforest.alloyforgery.fabric.data.AlloyForgeryData"
+    ],
+    "emi": [
+      "io.wispforest.alloyforgery.compat.emi.AlloyForgeryEmiPlugin"
     ]
   },
   "mixins": [

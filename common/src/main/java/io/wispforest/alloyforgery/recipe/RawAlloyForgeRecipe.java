@@ -16,7 +16,7 @@ import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.util.Tuple;
+import com.mojang.datafixers.util.Pair;
 import org.apache.commons.lang3.mutable.MutableInt;
 import io.wispforest.alloyforgery.AlloyForgery;
 import io.wispforest.alloyforgery.utils.EndecUtils;
@@ -97,8 +97,8 @@ public record RawAlloyForgeRecipe(Map<Ingredient, Integer> inputs, OutputData ou
         RawAlloyForgeRecipe::new
     );
 
-    public Tuple<ItemStack, ImmutableMap<AlloyForgeRecipe.OverrideRange, ItemStack>> finalOutputData(Map<AlloyForgeRecipe.OverrideRange, AlloyForgeRecipe.PendingOverride> overridesBuilder) {
-        if (outputData.outputItem() == null) return new Tuple<>(ItemStack.EMPTY, ImmutableMap.of());
+    public Pair<ItemStack, ImmutableMap<AlloyForgeRecipe.OverrideRange, ItemStack>> finalOutputData(Map<AlloyForgeRecipe.OverrideRange, AlloyForgeRecipe.PendingOverride> overridesBuilder) {
+        if (outputData.outputItem() == null) return Pair.of(ItemStack.EMPTY, ImmutableMap.of());
 
         final var builder = ImmutableMap.<AlloyForgeRecipe.OverrideRange, ItemStack>builder();
 
@@ -121,7 +121,7 @@ public record RawAlloyForgeRecipe(Map<Ingredient, Integer> inputs, OutputData ou
             builder.put(entry.getKey(), stack);
         }
 
-        return new Tuple<>(outputStack, builder.build());
+        return Pair.of(outputStack, builder.build());
     }
 
     public AlloyForgeRecipe generateRecipe() {
@@ -129,12 +129,12 @@ public record RawAlloyForgeRecipe(Map<Ingredient, Integer> inputs, OutputData ou
     }
 
     public AlloyForgeRecipe generateRecipe(boolean isDataGenerated) {
-        var outputData = this.finalOutputData(this.overrideData);
-
-        final var recipe = new AlloyForgeRecipe(Optional.of(this), this.inputs, outputData.getA(), minForgeTier, requiredFuel, outputData.getB());
+        // the output stacks are built lazily - item components are not bound yet while
+        // recipes are being parsed, so constructing an ItemStack here would blow up
+        final var recipe = new AlloyForgeRecipe(Optional.of(this), this.inputs, null, minForgeTier, requiredFuel, null);
 
         if (!isDataGenerated && this.outputData.prioritisedOutput()) {
-            AlloyForgeRecipe.PENDING_RECIPES.put(recipe, new AlloyForgeRecipe.PendingRecipeData(new Tuple<>(this.outputData.defaultTag(), this.outputData.count()), this.overrideData));
+            AlloyForgeRecipe.PENDING_RECIPES.put(recipe, new AlloyForgeRecipe.PendingRecipeData(Pair.of(this.outputData.defaultTag(), this.outputData.count()), this.overrideData));
         }
 
         return recipe;

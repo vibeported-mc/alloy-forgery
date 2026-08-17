@@ -59,7 +59,9 @@ public class RecipeTagLoader extends SimplePreparableReloadListener<Map<Identifi
      * @return true if the tag exists and if the given entry exists within the Tag group
      */
     public static boolean isWithinTag(boolean isClient, Identifier tag, RecipeHolder<?> entry) {
-        return isWithinTag(isClient, tag, entry.id().registry());
+        // id() is a ResourceKey now - registry() would hand back "minecraft:recipe"
+        // rather than the recipe's own id, so no entry would ever match its tag
+        return isWithinTag(isClient, tag, entry.id().identifier());
     }
 
     /**

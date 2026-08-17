@@ -1,0 +1,163 @@
+# Build and release CI for the vibeported fork.
+#
+# The upstream base carried no workflows at all, so there was nothing to replace.
+#
+# Two differences from the sibling repos (ImmersiveAircraft, owo-lib, emi):
+#   * Both jobs need `packages: read`. owo-lib and EMI are consumed from the vibeported
+#     forks in this organisation's GitHub Packages, and that registry rejects anonymous
+#     reads with a 401 even though the packages and their repositories are public.
+#   * There is no Maven publish step. Upstream leaves `publishing { // TODO }` in both the
+#     root build and build-logic/multiloader-common.gradle, so this project has no
+#     publication to push; the release is the jars attached to the GitHub Release.
+#
+# Nothing here runs on a branch push. The build job is manual only (workflow_dispatch)
+# and the release job fires only on a pushed tag, so the sole automatic path into CI is
+# creating a release tag. What keeps this off other branches is simply that the file
+# exists on this one.
+name: Vibeported Build & Release
+
+on:
+  # Branch builds never start on their own — run them from the Actions tab, or with
+  # `gh workflow run vibeported.yml --ref <branch>`. This works because the workflow
+  # lives on the default branch; GitHub only offers the Run workflow button for
+  # workflows present there.
+  workflow_dispatch:
+  push:
+    tags:
+      # GitHub filter patterns are globs, not regex, so the exact tag shape cannot be
+      # expressed here. Accept every tag and enforce the real format in the release job,
+      # which fails loudly on a malformed tag rather than quietly publishing the wrong
+      # version. Format: <mod>-<minecraft>-fabric[-build.<n>]
+      #   3.1.0-26.2-fabric            3.1.0-26.2.1-fabric
+      #   3.1.0-26.2-fabric-build.0    3.1.0-26.2.1-fabric-build.12
+      - '*'
+
+# Least privilege by default; each job takes only what it needs.
+permissions:
+  contents: read
+
+concurrency:
+  group: vibeported-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Manual runs: prove it compiles against the vibeported owo-lib and EMI, and keep the
+  # installable jar for 30 days.
+  build:
+    name: Build (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read   # resolve the vibeported owo-lib and EMI from GitHub Packages
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # java_version=25 in gradle.properties, and the toolchain follows it.
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      # Caches the Gradle dependency cache and the Loom/Minecraft artifacts between runs.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # gradlew is committed mode 100755, so no chmod is needed.
+      # GITHUB_ACTOR/GITHUB_TOKEN are what the repositories block reads for GitHub Packages.
+      - name: Build Fabric jar
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./gradlew :fabric:build --stacktrace
+
+      - name: List built artifacts
+        run: ls -lh fabric/build/libs
+
+      - name: Upload installable jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: alloy-forgery-26.2-${{ github.sha }}
+          path: |
+            fabric/build/libs/*.jar
+            !fabric/build/libs/*-sources.jar
+          if-no-files-found: error
+          retention-days: 30
+
+  # Tag pushes: attach the jars to a GitHub Release. No Maven publish — see the note above.
+  release:
+    name: Release (tag)
+    # Both conditions matter: workflow_dispatch can be pointed at a tag ref, and a manual
+    # run must never release. Only an actual tag push does that.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # create the release and upload its assets
+      packages: read   # resolve the vibeported owo-lib and EMI from GitHub Packages
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Tag format: <mod>-<minecraft>-fabric[-build.<n>]
+      # The mod part requires three components, Minecraft accepts two or three, and the
+      # build counter is optional. Dashes and dots only: `+` is avoided deliberately, since
+      # Gradle reads a trailing `+` as a dynamic-version wildcard and `+` in a repository
+      # URL path is widely mis-decoded as a space.
+      - name: Parse and validate tag
+        id: ver
+        run: |
+          tag="$GITHUB_REF_NAME"
+          re='^([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+\.[0-9]+(\.[0-9]+)?)-fabric(-build\.([0-9]+))?$'
+          if [[ ! "$tag" =~ $re ]]; then
+            echo "::error::Tag '$tag' must be <mod>-<minecraft>-fabric[-build.<n>], e.g. 3.1.0-26.2-fabric, 3.1.0-26.2.1-fabric or 3.1.0-26.2-fabric-build.0"
+            exit 1
+          fi
+          mod="${BASH_REMATCH[1]}"
+          mc="${BASH_REMATCH[2]}"
+          build="${BASH_REMATCH[5]}"
+          title="Alloy Forgery $mod for Minecraft $mc"
+          if [[ -n "$build" ]]; then
+            title="$title (build $build)"
+          fi
+          {
+            echo "mod=$mod"
+            echo "mc=$mc"
+            echo "build=$build"
+            echo "full=$tag"
+            echo "title=$title"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $tag -> $title"
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # MOD_VERSION overrides the version build-logic would otherwise assemble from
+      # gradle.properties, so the jar filenames and the mod's declared version both carry
+      # the exact tag.
+      - name: Build Fabric jar
+        env:
+          MOD_VERSION: ${{ steps.ver.outputs.full }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./gradlew :fabric:build --stacktrace
+
+      - name: List built artifacts
+        run: ls -lh fabric/build/libs
+
+      # `gh` ships on the runner, so the release needs no third-party action — which keeps
+      # this working under a restricted action allowlist. Uploads the installable jar and
+      # the sources jar.
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "${{ steps.ver.outputs.title }}" \
+            --generate-notes \
+            fabric/build/libs/*.jar

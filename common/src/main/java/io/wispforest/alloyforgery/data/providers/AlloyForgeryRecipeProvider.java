@@ -15,7 +15,8 @@ public class AlloyForgeryRecipeProvider extends AlloyForgeryBaseRecipeProvider {
         setupCompatibilityRecipes();
 
         // Vanilla recipes
-        createRawBlockRecipe("copper", Items.COPPER_BLOCK, STORAGE_BLOCKS_RAW_COPPER)
+        // as of 26.2 the copper items are grouped into a weathering/waxed collection
+        createRawBlockRecipe("copper", Items.COPPER_BLOCK.weathering().unaffected(), STORAGE_BLOCKS_RAW_COPPER)
             .save(output);
 
         createRawBlockRecipe("iron", Items.IRON_BLOCK, STORAGE_BLOCKS_RAW_IRON)

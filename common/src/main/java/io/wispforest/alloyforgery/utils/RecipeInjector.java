@@ -18,9 +18,9 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.Level;
 import org.slf4j.Logger;
-import io.wispforest.alloyforgery.mixin.RecipeMapAccessor;
 import io.wispforest.alloyforgery.mixin.RecipeManagerAccessor;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -129,17 +129,22 @@ public final class RecipeInjector {
 
     public static void injectRecipes(MinecraftServer server) {
         var manager = server.getRecipeManager();
-        var injector = new RecipeInjector(server.getRecipeManager(), server.getLevel(Level.OVERWORLD));
+        var accessor = (RecipeManagerAccessor) manager;
+        var injector = new RecipeInjector(manager, server.getLevel(Level.OVERWORLD));
 
         ADD_RECIPES.invoker().addRecipes(injector);
 
-        var preparedRecipesAccessor = (RecipeMapAccessor) ((RecipeManagerAccessor) manager).af$preparedRecipes();
+        if (injector.recipesById.isEmpty()) return;
 
-        injector.recipes.putAll(preparedRecipesAccessor.af$getRecipes());
-        injector.recipesById.putAll(preparedRecipesAccessor.af$getRecipesById());
+        // The map has to be rebuilt through RecipeMap#create rather than having its
+        // backing collections swapped out: fabric builds its "recipes by synced
+        // serializer" index inside that factory, and recipes missing from that index
+        // never make it to the client, so anything injected would be invisible to
+        // recipe viewers even though the server itself could see it.
+        var merged = new ArrayList<RecipeHolder<?>>(accessor.af$preparedRecipes().values());
+        merged.addAll(injector.recipesById.values());
 
-        preparedRecipesAccessor.af$setRecipes(ImmutableMultimap.copyOf(injector.recipes));
-        preparedRecipesAccessor.af$setRecipesById(ImmutableMap.copyOf(injector.recipesById));
+        accessor.af$setPreparedRecipes(RecipeMap.create(merged));
 
         injector.recipes.clear();
         injector.recipesById.clear();

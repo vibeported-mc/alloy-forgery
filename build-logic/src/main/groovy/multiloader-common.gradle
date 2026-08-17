@@ -3,8 +3,16 @@ plugins {
     id 'maven-publish'
 }
 
+// Release builds pass the tag in explicitly so the jars and the mod's declared version carry
+// it verbatim; see .github/workflows/vibeported.yml. Otherwise the usual <mod>+<minecraft>
+// pair is kept.
+def releaseVersion = System.getenv("MOD_VERSION")
+def effectiveModVersion = (releaseVersion != null && !releaseVersion.trim().isEmpty())
+        ? releaseVersion.trim()
+        : "${mod_version}+${minecraft_version}"
+
 base {
-    archivesName = "${mod_id}-${project.name}-${mod_version}+${minecraft_version}"
+    archivesName = "${mod_id}-${project.name}-${effectiveModVersion}"
 }
 
 java {
@@ -38,7 +46,7 @@ jar {
 
 processResources {
     var expandProps = [
-            'version'                      : mod_version,
+            'version'                      : effectiveModVersion,
             'group'                        : project.group, //Else we target the task's group.
             'minecraft_version'            : minecraft_version,
             'minecraft_version_range'      : minecraft_version_range,

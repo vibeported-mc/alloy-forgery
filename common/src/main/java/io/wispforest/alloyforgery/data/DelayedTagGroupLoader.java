@@ -6,7 +6,7 @@ import net.minecraft.tags.TagEntry;
 import net.minecraft.tags.TagLoader;
 import net.minecraft.util.DependencySorter;
 import net.minecraft.resources.Identifier;
-import net.minecraft.util.Tuple;
+import com.mojang.datafixers.util.Pair;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import java.util.*;
@@ -38,7 +38,7 @@ public class DelayedTagGroupLoader<T> extends TagLoader<T> {
     }
 
     // Copy of vanilla but returns both the error list and the tag resolved to its best effort
-    private Tuple<List<EntryWithSource>, List<T>> resolveAll(TagEntry.Lookup<T> valueGetter, List<TagLoader.EntryWithSource> entries) {
+    private Pair<List<EntryWithSource>, List<T>> resolveAll(TagEntry.Lookup<T> valueGetter, List<TagLoader.EntryWithSource> entries) {
         SequencedSet<T> sequencedSet = new LinkedHashSet();
         List<TagLoader.EntryWithSource> list = new ArrayList();
 
@@ -48,7 +48,7 @@ public class DelayedTagGroupLoader<T> extends TagLoader<T> {
             }
         }
 
-        return new Tuple<>(list, List.copyOf(sequencedSet));
+        return Pair.of(list, List.copyOf(sequencedSet));
     }
 
     // Copy to vanilla but checks if this versions registeryGetter is set and adjusts
@@ -80,7 +80,7 @@ public class DelayedTagGroupLoader<T> extends TagLoader<T> {
         dependencyTracker.orderByDependencies((id, dependencies) -> {
             var pair = this.resolveAll(valueGetter, dependencies.entries());
 
-            var missingReferences = pair.getA();
+            var missingReferences = pair.getFirst();
 
             if (!missingReferences.isEmpty()) {
                 LOGGER.error(
@@ -90,7 +90,7 @@ public class DelayedTagGroupLoader<T> extends TagLoader<T> {
                 );
             }
 
-            map.put(id, pair.getB());
+            map.put(id, pair.getSecond());
         });
 
         return map;

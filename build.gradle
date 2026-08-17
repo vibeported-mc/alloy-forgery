@@ -16,6 +16,25 @@ subprojects {
     java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 
     repositories {
+        // owo-lib and EMI resolve from the vibeported forks in this organisation's GitHub
+        // Packages, deliberately without a mavenLocal() fallback: a stale locally published
+        // copy would silently satisfy the dependency and hide a broken published artifact.
+        //
+        // GitHub Packages Maven rejects unauthenticated reads with a 401 even when the
+        // package and its repository are public, so credentials are mandatory. CI supplies
+        // the workflow's own GITHUB_TOKEN; locally, export GITHUB_ACTOR plus a token holding
+        // read:packages (`gh auth refresh -h github.com -s read:packages`, or a classic PAT).
+        ["owo-lib", "emi"].each { forkRepo ->
+            maven {
+                name = "Vibeported ${forkRepo}"
+                url = "https://maven.pkg.github.com/vibeported-mc/${forkRepo}"
+                credentials {
+                    username = System.getenv("GITHUB_ACTOR")
+                    password = System.getenv("GITHUB_TOKEN")
+                }
+            }
+        }
+
         mavenCentral()
         maven {
             name = "Terraformers (Mod Menu)"

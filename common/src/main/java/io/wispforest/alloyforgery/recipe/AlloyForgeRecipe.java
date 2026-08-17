@@ -18,7 +18,7 @@ import net.minecraft.world.item.crafting.*;
 import net.minecraft.tags.TagKey;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.minecraft.util.Tuple;
+import com.mojang.datafixers.util.Pair;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.world.item.crafting.RecipeType;
@@ -51,14 +51,14 @@ public class AlloyForgeRecipe implements Recipe<AlloyForgeRecipeInput> {
     private Optional<Identifier> secondaryID = Optional.empty();
 
     private final Map<Ingredient, Integer> inputs;
-    private ItemStack output;
+    private @Nullable ItemStack output;
 
     private final int minForgeTier;
     private final int fuelPerTick;
 
-    private ImmutableMap<OverrideRange, ItemStack> tierOverrides;
+    private @Nullable ImmutableMap<OverrideRange, ItemStack> tierOverrides;
 
-    public AlloyForgeRecipe(Optional<RawAlloyForgeRecipe> rawRecipeData, Map<Ingredient, Integer> inputs, ItemStack output, int minForgeTier, int fuelPerTick, Map<OverrideRange, ItemStack> overrides) {
+    public AlloyForgeRecipe(Optional<RawAlloyForgeRecipe> rawRecipeData, Map<Ingredient, Integer> inputs, @Nullable ItemStack output, int minForgeTier, int fuelPerTick, @Nullable Map<OverrideRange, ItemStack> overrides) {
         this.rawRecipeData = rawRecipeData;
 
         this.inputs = inputs;
@@ -66,7 +66,33 @@ public class AlloyForgeRecipe implements Recipe<AlloyForgeRecipeInput> {
         this.minForgeTier = minForgeTier;
         this.fuelPerTick = fuelPerTick;
 
-        this.tierOverrides = ImmutableMap.copyOf(overrides);
+        this.tierOverrides = overrides != null ? ImmutableMap.copyOf(overrides) : null;
+    }
+
+    /**
+     * Builds the output stacks if they have not been built yet.
+     * <p>
+     * Item components are only bound once the data reload has finished, so an
+     * {@link ItemStack} cannot be constructed while the recipe is still being parsed -
+     * doing so throws {@code Components not bound yet}. Recipes deserialised from json
+     * therefore hand us their {@link RawAlloyForgeRecipe} instead of finished stacks,
+     * and we materialise those the first time something actually asks for the output.
+     */
+    private void ensureOutputsResolved() {
+        if (this.output != null && this.tierOverrides != null) return;
+
+        var raw = this.rawRecipeData.orElseThrow(() -> new IllegalStateException(
+            "Alloy forging recipe has neither resolved outputs nor raw recipe data to build them from"));
+
+        var resolved = raw.finalOutputData(raw.overrideData());
+
+        if (this.output == null) this.output = resolved.getFirst();
+        if (this.tierOverrides == null) this.tierOverrides = resolved.getSecond();
+    }
+
+    public ItemStack output() {
+        this.ensureOutputsResolved();
+        return this.output;
     }
 
     public AlloyForgeRecipe(Map<Ingredient, Integer> inputs, ItemStack output, int minForgeTier, int fuelPerTick, Map<OverrideRange, ItemStack> overrides, Optional<Identifier> secondaryID) {
@@ -80,14 +106,16 @@ public class AlloyForgeRecipe implements Recipe<AlloyForgeRecipeInput> {
     }
 
     public void finishRecipe(HolderGetter.Provider registryLookup, PendingRecipeData pendingData, Function<AlloyForgeRecipe, Identifier> lookup) {
+        this.ensureOutputsResolved();
+
         if (pendingData.defaultTag() != null) {
-            final var itemEntryList = registryLookup.lookupOrThrow(Registries.ITEM).get(pendingData.defaultTag().getA());
+            final var itemEntryList = registryLookup.lookupOrThrow(Registries.ITEM).get(pendingData.defaultTag().getFirst());
 
             itemEntryList.ifPresentOrElse(registryEntries -> {
                 this.output = registryEntries.get(0).value().getDefaultInstance();
-                this.output.setCount(pendingData.defaultTag().getB());
+                this.output.setCount(pendingData.defaultTag().getSecond());
             }, () -> {
-                throw new InvalidTagException("Default tag " + pendingData.defaultTag().getA().location() + " of recipe " + lookup.apply(this) + " must not be empty");
+                throw new InvalidTagException("Default tag " + pendingData.defaultTag().getFirst().location() + " of recipe " + lookup.apply(this) + " must not be empty");
             });
         }
 
@@ -248,20 +276,22 @@ public class AlloyForgeRecipe implements Recipe<AlloyForgeRecipeInput> {
      */
     @ApiStatus.Internal
     public ItemStack getBaseResult() {
-        return this.output.copy();
+        return this.output().copy();
     }
 
     public ItemStack getResult(int forgeTier) {
+        var tierOverrides = this.getTierOverrides();
+
         ItemStack stack = tierOverrides.getOrDefault(tierOverrides.keySet().stream()
                 .filter(overrideRange -> overrideRange.test(forgeTier))
                 .findAny()
-                .orElse(null), output)
+                .orElse(null), this.output())
             .copy();
 
         if (stack.getItem() == Items.AIR) {
             int stackCount = stack.getCount();
 
-            stack = this.output.copy();
+            stack = this.output().copy();
 
             stack.setCount(stackCount);
         }
@@ -293,7 +323,8 @@ public class AlloyForgeRecipe implements Recipe<AlloyForgeRecipeInput> {
     }
 
     public ImmutableMap<OverrideRange, ItemStack> getTierOverrides() {
-        return tierOverrides;
+        this.ensureOutputsResolved();
+        return this.tierOverrides;
     }
 
     public static class Type implements RecipeType<AlloyForgeRecipe> {
@@ -303,7 +334,7 @@ public class AlloyForgeRecipe implements Recipe<AlloyForgeRecipeInput> {
         public static final Type INSTANCE = new Type();
     }
 
-    public record PendingRecipeData(@Nullable Tuple<TagKey<Item>, Integer> defaultTag, Map<OverrideRange, PendingOverride> unfinishedTierOverrides) { }
+    public record PendingRecipeData(@Nullable Pair<TagKey<Item>, Integer> defaultTag, Map<OverrideRange, PendingOverride> unfinishedTierOverrides) { }
 
     public record PendingOverride(@Nullable Item item, int count, DataComponentPatch components) {
         public boolean isCountOnly() {

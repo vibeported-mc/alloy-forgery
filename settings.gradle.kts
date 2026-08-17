@@ -13,6 +13,7 @@ pluginManagement {
 includeBuild("build-logic")
 include("common")
 include("fabric")
-include("neoforge")
+// neoforge support is dropped for now - the module is left in place, just not built
+// include("neoforge")
 
 rootProject.name = "alloy-forgery"
